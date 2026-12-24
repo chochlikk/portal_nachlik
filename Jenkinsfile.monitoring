@@ -1,0 +1,47 @@
+// Potok monitorujacy NachlikNet (zadanie Jenkins: monitoring_nachlik) - potok skryptowy.
+// Co okolo 15 minut sprawdza produkcje: portal, DNS BIND i AdGuard Home.
+// Przy niepowodzeniu wysyla e-mail z lista nieudanych sprawdzen.
+
+properties([
+    pipelineTriggers([cron('H/15 * * * *')]),
+    disableConcurrentBuilds(),
+    buildDiscarder(logRotator(numToKeepStr: '200'))
+])
+
+node('agent_nachlik') {
+    def PROD = '192.168.60.14'
+    def AGH = '192.168.60.15'
+    def NAZWA = 'www.nachlik.lan'
+
+    // nazwa sprawdzenia -> polecenie (kod 0 = sprawdzenie udane)
+    def sprawdzenia = [
+        ['Portal GET /', "test \"\$(curl -s -o /dev/null -m 10 -w '%{http_code}' http://${NAZWA}/)\" = 200"],
+        ['Portal GET /health', "test \"\$(curl -fsS -m 10 http://${NAZWA}/health)\" = OK"],
+        ['Portal po adresie IP', "test \"\$(curl -fsS -m 10 http://${PROD}/health)\" = OK"],
+        ['DNS BIND na PROD', "test \"\$(dig @${PROD} ${NAZWA} A +short +time=3 +tries=2)\" = ${PROD}"],
+        ['AdGuard Home', "test \"\$(dig @${AGH} ${NAZWA} A +short +time=3 +tries=2)\" = ${PROD}"],
+    ]
+
+    def bledy = []
+    for (int i = 0; i < sprawdzenia.size(); i++) {
+        def nazwa = sprawdzenia[i][0]
+        def polecenie = sprawdzenia[i][1]
+        stage(nazwa) {
+            if (sh(returnStatus: true, script: polecenie) != 0) {
+                bledy << nazwa
+                unstable("Nieudane sprawdzenie: ${nazwa}")
+            }
+        }
+    }
+
+    stage('Wynik') {
+        if (bledy) {
+            def lista = bledy.join('\n- ')
+            mail to: env.EMAIL_ALARM,
+                 subject: "ALARM: ${env.JOB_NAME} - nieudane: ${bledy.join(', ')}",
+                 body: "Nieudane sprawdzenia:\n- ${lista}\n\nLogi: ${env.BUILD_URL}console\n"
+            error("Monitoring: nieudane sprawdzenia: ${bledy.join(', ')}")
+        }
+        echo 'Wszystkie sprawdzenia udane.'
+    }
+}
