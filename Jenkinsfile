@@ -99,6 +99,9 @@ pipeline {
             when { expression { params.SRODOWISKO == 'PROD' } }
             steps {
                 deleteDir()
+                // pollSCM porownuje repozytorium z kodem pobranym przez OSTATNIE budowanie.
+                // Bez tego pobrania po promocji na PROD automatyczne wdrozenie TEST przestaje dzialac.
+                dir('repo') { checkout(scm) }
                 script {
                     if (!(params.WERSJA ==~ /[0-9]+/)) {
                         error('Parametr WERSJA musi byc numerem budowania - przerywam.')
